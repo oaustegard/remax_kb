@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+Nothing yet.
+
+## v0.6.1 — 2026-12-17
+
 ### Fixed
 
 - **An incremental update kept the old text live.** `KBWriter.commit()`
