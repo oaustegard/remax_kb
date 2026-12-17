@@ -201,3 +201,42 @@ def test_sync_handles_adds_and_deletes_together():
         assert "post-009#chunk-001" in ids
         gone = {h.chunk_id for h in kb.search(corpus[-1].text, embedder=DeterministicEmbedder(), k=5)}
         assert corpus[-1].id not in gone
+
+
+def test_sync_update_leaves_new_text_live():
+    """An update must tombstone the OLD row and keep the replacement live.
+
+    commit() used to append the replacement before applying tombstones, and
+    _apply_tombstones picks the latest live row with the id, so it tombstoned
+    the replacement and left the stale row serving. Both rows share the chunk
+    id, so a check on chunk_id alone could not see it (muninn.austegard.com
+    served a superseded draft after three incremental syncs, 2026-12-17).
+    """
+    with tempfile.TemporaryDirectory() as d:
+        out = Path(d)
+        corpus = _corpus()
+
+        w = _writer(out, DeterministicEmbedder())
+        w.add_chunks(corpus)
+        w.commit()
+
+        new_text = "BM25 ranks documents by saturated, length-normalized term frequency."
+        edited = list(corpus)
+        edited[2] = Chunk(id=corpus[2].id, text=new_text, meta=corpus[2].meta)
+
+        w2 = KBWriter.open(name="test", output_dir=out, embedder=DeterministicEmbedder())
+        w2.sync(edited)
+        w2.commit()
+
+        w3 = KBWriter.open(name="test", output_dir=out, embedder=CountingEmbedder())
+        live = {r.chunk.id: r.chunk.text for r in w3._rows if not (r.flags & 1)}
+        assert live[corpus[2].id] == new_text
+        assert len(live) == len(corpus)
+
+        # The reopened index already matches the edited corpus: nothing to do.
+        stats = w3.sync(edited)
+        assert (stats.updated, stats.added, stats.deleted) == (0, 0, 0)
+
+        kb = KB.open(out / "test.kbi")
+        hits = kb.search(new_text, embedder=DeterministicEmbedder(), k=1)
+        assert kb.fetch(hits)[0].text == new_text

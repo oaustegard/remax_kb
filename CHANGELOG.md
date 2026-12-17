@@ -2,7 +2,16 @@
 
 ## Unreleased
 
-Nothing yet.
+### Fixed
+
+- **An incremental update kept the old text live.** `KBWriter.commit()`
+  appended replacement rows before applying tombstones, and
+  `_apply_tombstones` flips the latest live row with each id, so an update
+  (`sync` with changed text, or `update_chunks` under the same id) tombstoned
+  the new row and left the stale one serving. Every later sync saw the stale
+  text and "updated" it again, with the same result. Deletes now apply before
+  the append. An index left stale by an earlier version heals on its next
+  sync with this one, which sees the changed text and replaces the row.
 
 ## v0.6.0 — 2026-11-17
 

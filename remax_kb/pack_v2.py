@@ -329,12 +329,13 @@ class KBWriter:
         """Apply pending mutations atomically.
 
         Pipeline:
-          1. Embed any pending adds (document prompt).
-          2. If no mean yet (first commit), compute from pending embeddings.
+          1. Apply pending deletes by flipping tombstone flags on existing
+             rows (before the append, so an update's replacement survives).
+          2. Embed any pending adds (document prompt).
+          3. If no mean yet (first commit), compute from pending embeddings.
              Else reuse frozen mean.
-          3. Center, truncate, stacked-SimHash encode pending adds.
-          4. Append shard bytes and chunk_ids; build new _Row entries.
-          5. Apply pending deletes by flipping tombstone flag.
+          4. Center, truncate, stacked-SimHash encode pending adds.
+          5. Append shard bytes and chunk_ids; build new _Row entries.
           6. Rebuild BM25 over LIVE rows.
           7. Compute Merkle root.
           8. Write `.kbi` (zip) + append-only shard writes.
@@ -344,6 +345,13 @@ class KBWriter:
 
         new_embeddings: np.ndarray | None = None
         new_codes: np.ndarray | None = None
+
+        # Tombstone BEFORE appending. _apply_tombstones flips the latest live
+        # row with each id; an update stages a delete and an add under the
+        # same id, so applying deletes after the append tombstoned the
+        # replacement and left the stale row live.
+        if self._pending_deletes:
+            self._apply_tombstones()
 
         if self._pending_adds:
             new_embeddings = self._embedder.encode(
@@ -371,10 +379,6 @@ class KBWriter:
 
             # Append shard bytes + chunk_ids + rows
             self._append_pending(new_codes)
-
-        # Apply tombstones
-        if self._pending_deletes:
-            self._apply_tombstones()
 
         # Clear pending
         self._pending_adds = []
